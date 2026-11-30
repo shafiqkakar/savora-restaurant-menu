@@ -1,7 +1,27 @@
 
+# Dependencies
 node_modules/
+
+# Next.js
 .next/
-.env
-.env.local
-.env.*.local
+out/
+
+# Deployment
 .vercel/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Private admin utility scripts
+reset-admin-password.mjs
+check-admin-password.mjs
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db

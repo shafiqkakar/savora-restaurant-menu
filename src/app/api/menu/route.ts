@@ -1,34 +1,60 @@
 
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/authorization";
+
+type MenuItemData = {
+  name?: unknown;
+  price?: unknown;
+  description?: unknown;
+  image_url?: unknown;
+  category?: unknown;
+  is_available?: unknown;
+};
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+async function readJson(request: Request): Promise<unknown | null> {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
 
 function validateMenuItem(body: unknown) {
-  const data = body as {
-    name?: unknown;
-    price?: unknown;
-    description?: unknown;
-    image_url?: unknown;
-    category?: unknown;
-  };
+  if (!isObject(body)) {
+    return {
+      valid: false as const,
+      message: "Invalid request data.",
+    };
+  }
+
+  const data = body as MenuItemData;
 
   const name =
-    typeof data?.name === "string" ? data.name.trim() : "";
+    typeof data.name === "string" ? data.name.trim() : "";
 
-  const price = Number(data?.price);
+  const price = Number(data.price);
 
   const description =
-    typeof data?.description === "string"
+    typeof data.description === "string"
       ? data.description.trim()
       : "";
 
   const image_url =
-    typeof data?.image_url === "string"
+    typeof data.image_url === "string"
       ? data.image_url.trim()
       : "";
 
   const category =
-    typeof data?.category === "string" && data.category.trim()
+    typeof data.category === "string" && data.category.trim()
       ? data.category.trim()
       : "Uncategorized";
 
@@ -63,8 +89,14 @@ function validateMenuItem(body: unknown) {
     };
   }
 
-  // Allow direct TheMealDB images and Cloudinary images.
   if (image_url) {
+    if (image_url.length > 2048) {
+      return {
+        valid: false as const,
+        message: "Image URL is too long.",
+      };
+    }
+
     try {
       const parsedUrl = new URL(image_url);
 
@@ -78,7 +110,7 @@ function validateMenuItem(body: unknown) {
         !isAllowedHost ||
         parsedUrl.username ||
         parsedUrl.password ||
-        image_url.length > 2048
+        parsedUrl.port
       ) {
         throw new Error("Invalid image URL");
       }
@@ -91,6 +123,16 @@ function validateMenuItem(body: unknown) {
     }
   }
 
+  if (
+    data.is_available !== undefined &&
+    typeof data.is_available !== "boolean"
+  ) {
+    return {
+      valid: false as const,
+      message: "Availability must be true or false.",
+    };
+  }
+
   return {
     valid: true as const,
     name,
@@ -98,6 +140,7 @@ function validateMenuItem(body: unknown) {
     description,
     image_url: image_url || null,
     category,
+    is_available: data.is_available,
   };
 }
 
@@ -111,20 +154,31 @@ export async function GET() {
         price,
         description,
         image_url,
-        category
+        category,
+        is_available
       FROM menu_items
       ORDER BY id DESC
     `;
 
-    return NextResponse.json({
-      success: true,
-      menuItems,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        menuItems,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      }
+    );
   } catch (error) {
     console.error("GET menu error:", error);
 
     return NextResponse.json(
-      { success: false, message: "Failed to load menu items" },
+      {
+        success: false,
+        message: "Failed to load menu items.",
+      },
       { status: 500 }
     );
   }
@@ -133,27 +187,53 @@ export async function GET() {
 // POST: Add menu item (Admin only)
 export async function POST(request: Request) {
   try {
-    await requireAdmin();
+    const authError = await requireAdmin(request);
 
-    const body = await request.json();
+    if (authError) {
+      return authError;
+    }
+
+    const body = await readJson(request);
+
+    if (body === null) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid JSON request body.",
+        },
+        { status: 400 }
+      );
+    }
+
     const validation = validateMenuItem(body);
 
     if (!validation.valid) {
       return NextResponse.json(
-        { success: false, message: validation.message },
+        {
+          success: false,
+          message: validation.message,
+        },
         { status: 400 }
       );
     }
 
     const result = await sql`
       INSERT INTO menu_items
-        (name, price, description, image_url, category)
+        (
+          name,
+          price,
+          description,
+          image_url,
+          category,
+          is_available
+        )
       VALUES (
         ${validation.name},
         ${validation.price},
         ${validation.description},
         ${validation.image_url},
-        ${validation.category}
+        ${validation.category},
+        ${validation.is_available ?? true}
       )
       RETURNING
         id,
@@ -161,29 +241,26 @@ export async function POST(request: Request) {
         price,
         description,
         image_url,
-        category
+        category,
+        is_available
     `;
 
-    return NextResponse.json({
-      success: true,
-      message: "Menu item added successfully",
-      menuItem: result[0],
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        message: "Menu item added successfully.",
+        menuItem: result[0],
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("POST menu error:", error);
 
-    const message =
-      error instanceof Error ? error.message : "";
-
-    if (message === "Unauthorized") {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized. Please login first." },
-        { status: 401 }
-      );
-    }
-
     return NextResponse.json(
-      { success: false, message: "Failed to add menu item" },
+      {
+        success: false,
+        message: "Failed to add menu item.",
+      },
       { status: 500 }
     );
   }
@@ -192,23 +269,95 @@ export async function POST(request: Request) {
 // PUT: Update menu item (Admin only)
 export async function PUT(request: Request) {
   try {
-    await requireAdmin();
+    const authError = await requireAdmin(request);
 
-    const body = await request.json();
-    const id = Number(body?.id);
+    if (authError) {
+      return authError;
+    }
 
-    if (!Number.isInteger(id) || id <= 0) {
+    const body = await readJson(request);
+
+    if (!isObject(body)) {
       return NextResponse.json(
-        { success: false, message: "Valid menu item ID is required." },
+        {
+          success: false,
+          message: "Invalid JSON request body.",
+        },
         { status: 400 }
       );
     }
 
+    const id = Number(body.id);
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Valid menu item ID is required.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Availability-only update
+    const availabilityOnly =
+      body.name === undefined &&
+      body.price === undefined &&
+      body.description === undefined &&
+      body.image_url === undefined &&
+      body.category === undefined;
+
+    if (availabilityOnly) {
+      if (typeof body.is_available !== "boolean") {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Availability must be true or false.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const result = await sql`
+        UPDATE menu_items
+        SET is_available = ${body.is_available}
+        WHERE id = ${id}
+        RETURNING
+          id,
+          name,
+          price,
+          description,
+          image_url,
+          category,
+          is_available
+      `;
+
+      if (result.length === 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Menu item not found.",
+          },
+          { status: 404 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: "Dish availability updated successfully.",
+        menuItem: result[0],
+      });
+    }
+
+    // Complete menu item update
     const validation = validateMenuItem(body);
 
     if (!validation.valid) {
       return NextResponse.json(
-        { success: false, message: validation.message },
+        {
+          success: false,
+          message: validation.message,
+        },
         { status: 400 }
       );
     }
@@ -220,7 +369,11 @@ export async function PUT(request: Request) {
         price = ${validation.price},
         description = ${validation.description},
         image_url = ${validation.image_url},
-        category = ${validation.category}
+        category = ${validation.category},
+        is_available = COALESCE(
+          ${validation.is_available ?? null},
+          is_available
+        )
       WHERE id = ${id}
       RETURNING
         id,
@@ -228,36 +381,33 @@ export async function PUT(request: Request) {
         price,
         description,
         image_url,
-        category
+        category,
+        is_available
     `;
 
     if (result.length === 0) {
       return NextResponse.json(
-        { success: false, message: "Menu item not found" },
+        {
+          success: false,
+          message: "Menu item not found.",
+        },
         { status: 404 }
       );
     }
 
     return NextResponse.json({
       success: true,
-      message: "Menu item updated successfully",
+      message: "Menu item updated successfully.",
       menuItem: result[0],
     });
   } catch (error) {
     console.error("PUT menu error:", error);
 
-    const message =
-      error instanceof Error ? error.message : "";
-
-    if (message === "Unauthorized") {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized. Please login first." },
-        { status: 401 }
-      );
-    }
-
     return NextResponse.json(
-      { success: false, message: "Failed to update menu item" },
+      {
+        success: false,
+        message: "Failed to update menu item.",
+      },
       { status: 500 }
     );
   }
@@ -266,14 +416,32 @@ export async function PUT(request: Request) {
 // DELETE: Remove menu item (Admin only)
 export async function DELETE(request: Request) {
   try {
-    await requireAdmin();
+    const authError = await requireAdmin(request);
 
-    const body = await request.json();
-    const id = Number(body?.id);
+    if (authError) {
+      return authError;
+    }
+
+    const body = await readJson(request);
+
+    if (!isObject(body)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid JSON request body.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const id = Number(body.id);
 
     if (!Number.isInteger(id) || id <= 0) {
       return NextResponse.json(
-        { success: false, message: "Valid menu item ID is required." },
+        {
+          success: false,
+          message: "Valid menu item ID is required.",
+        },
         { status: 400 }
       );
     }
@@ -286,30 +454,26 @@ export async function DELETE(request: Request) {
 
     if (result.length === 0) {
       return NextResponse.json(
-        { success: false, message: "Menu item not found" },
+        {
+          success: false,
+          message: "Menu item not found.",
+        },
         { status: 404 }
       );
     }
 
     return NextResponse.json({
       success: true,
-      message: "Menu item deleted successfully",
+      message: "Menu item deleted successfully.",
     });
   } catch (error) {
     console.error("DELETE menu error:", error);
 
-    const message =
-      error instanceof Error ? error.message : "";
-
-    if (message === "Unauthorized") {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized. Please login first." },
-        { status: 401 }
-      );
-    }
-
     return NextResponse.json(
-      { success: false, message: "Failed to delete menu item" },
+      {
+        success: false,
+        message: "Failed to delete menu item.",
+      },
       { status: 500 }
     );
   }

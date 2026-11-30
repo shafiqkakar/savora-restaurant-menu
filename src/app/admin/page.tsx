@@ -1,18 +1,26 @@
 
-import { cookies } from "next/headers";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { isAdmin } from "@/lib/auth";
+import { auth } from "@/lib/better-auth";
 import AdminDashboard from "./AdminDashboard";
 
-export default async function AdminPage() {
-  const authenticated = await isAdmin();
+export const dynamic = "force-dynamic";
 
-  if (!authenticated) {
+export default async function AdminPage() {
+  // Get the current Better Auth session
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
+
+  // Not logged in
+  if (!session) {
     redirect("/login");
   }
 
-  const cookieStore = await cookies();
-  const session = cookieStore.get("savora_admin_session");
+  // Logged-in customer cannot access admin dashboard
+  if (session.user.role !== "admin") {
+    redirect("/");
+  }
 
-  return <AdminDashboard key={session?.value ?? "admin"} />;
+  return <AdminDashboard key={session.session.id} />;
 }

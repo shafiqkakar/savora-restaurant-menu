@@ -1,17 +1,24 @@
+
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-
-type MenuItem = {
-  id: number;
-  name: string;
-  price: number | string;
-  description: string;
-  image_url: string | null;
-  category: string;
-};
+import { authClient } from "@/lib/auth-client";
+import Sidebar, { type Tab, type NavigationItem } from "./components/Sidebar";
+import Overview from "./components/Overview";
+import MenuManagement, {
+  type MenuItem,
+  type DishImageResult,
+  type SortOption,
+} from "./components/MenuManagement";
+import Analytics, { type AnalyticsPeriod } from "./components/Analytics";
+import OrdersManagement from "./components/OrdersManagement";
+import Security from "./components/Security";
+import Settings from "./components/Settings";
+import OrderDetailsModal, {
+  type SelectedOrder,
+} from "./components/OrderDetailsModal";
 
 type OrderItem = {
   id: number;
@@ -42,42 +49,15 @@ type Activity = {
   time: string;
 };
 
-type DishImageResult = {
-  idMeal: string;
-  strMeal: string;
-  strMealThumb: string;
-};
-
-type Tab =
-  | "overview"
-  | "menu"
-  | "orders"
-  | "analytics"
-  | "security"
-  | "settings";
-
-type AnalyticsPeriod = "daily" | "weekly" | "monthly";
-type SortOption = "newest" | "oldest" | "price-low" | "price-high" | "name";
 
 const DEFAULT_CATEGORIES = [
-  "Burgers",
-  "Pizza",
-  "Pasta",
-  "Sandwiches",
-  "Fast Food",
-  "BBQ",
-  "Drinks",
-  "Desserts",
-  "Salads",
-  "Breakfast",
+  "Burgers", "Pizza", "Pasta", "Sandwiches", "Fast Food",
+  "BBQ", "Drinks", "Desserts", "Salads", "Breakfast",
   "Uncategorized",
 ];
 
 const ORDER_STATUSES: OrderStatus[] = [
-  "Pending",
-  "Preparing",
-  "Ready",
-  "Completed",
+  "Pending", "Preparing", "Ready", "Completed",
 ];
 
 const inputClass =
@@ -89,11 +69,10 @@ const cardClass =
 export default function AdminDashboard() {
   const router = useRouter();
 
-  // NAVIGATION
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // MENU FORM
+  // Menu form
   const [items, setItems] = useState<MenuItem[]>([]);
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
@@ -112,36 +91,42 @@ export default function AdminDashboard() {
   const [selectedImageName, setSelectedImageName] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [updatingAvailabilityId, setUpdatingAvailabilityId] =
+    useState<number | null>(null);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
 
-  // ORDERS
+  // Orders
   const [orders, setOrders] = useState<Order[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersRefreshing, setOrdersRefreshing] = useState(false);
   const [ordersSearch, setOrdersSearch] = useState("");
   const [ordersStatusFilter, setOrdersStatusFilter] = useState("all");
   const [updatingOrderId, setUpdatingOrderId] = useState<number | null>(null);
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<SelectedOrder | null>(null);
   const [analyticsPeriod, setAnalyticsPeriod] =
     useState<AnalyticsPeriod>("weekly");
 
-  // NOTIFICATIONS AND ACTIVITY
+  // Notifications and activity
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [activities, setActivities] = useState<Activity[]>([]);
 
-  // SECURITY
+  // Security
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
 
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
   function currency(value: number) {
-    return `PKR ${value.toLocaleString("en-PK", {
+    return `PKR ${(Number(value) || 0).toLocaleString("en-PK", {
       maximumFractionDigits: 2,
     })}`;
   }
@@ -149,7 +134,6 @@ export default function AdminDashboard() {
   function formatDate(value: string) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "Date unavailable";
-
     return date.toLocaleString("en-PK", {
       dateStyle: "medium",
       timeStyle: "short",
@@ -158,18 +142,15 @@ export default function AdminDashboard() {
 
   function addActivity(title: string, detail: string) {
     setActivities((previous) =>
-      [
-        {
-          id: Date.now(),
-          title,
-          detail,
-          time: new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-        },
-        ...previous,
-      ].slice(0, 8)
+      [{
+        id: Date.now(),
+        title,
+        detail,
+        time: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      }, ...previous].slice(0, 8)
     );
   }
 
@@ -186,7 +167,7 @@ export default function AdminDashboard() {
     }
   }
 
-  // MENU API
+  // Load menu
   async function fetchMenu(showRefresh = false) {
     try {
       if (showRefresh) setRefreshing(true);
@@ -199,7 +180,14 @@ export default function AdminDashboard() {
         throw new Error(data.message || "Could not load menu.");
       }
 
-      setItems(data.menuItems || []);
+      setItems(
+        (Array.isArray(data.menuItems) ? data.menuItems : []).map(
+          (item: MenuItem) => ({
+            ...item,
+            is_available: item.is_available !== false,
+          })
+        )
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load menu.");
     } finally {
@@ -208,7 +196,7 @@ export default function AdminDashboard() {
     }
   }
 
-  // ORDERS API
+  // Load orders
   async function fetchOrders(showRefresh = false) {
     try {
       if (showRefresh) setOrdersRefreshing(true);
@@ -222,10 +210,12 @@ export default function AdminDashboard() {
       }
 
       setOrders(
-        (data.orders || []).map((order: Order) => ({
-          ...order,
-          items: Array.isArray(order.items) ? order.items : [],
-        }))
+        (Array.isArray(data.orders) ? data.orders : []).map(
+          (order: Order) => ({
+            ...order,
+            items: Array.isArray(order.items) ? order.items : [],
+          })
+        )
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load orders.");
@@ -251,7 +241,6 @@ export default function AdminDashboard() {
       });
 
       const data = await response.json();
-
       if (!response.ok) {
         throw new Error(data.message || "Status update failed.");
       }
@@ -272,6 +261,61 @@ export default function AdminDashboard() {
       setError(err instanceof Error ? err.message : "Could not update order.");
     } finally {
       setUpdatingOrderId(null);
+    }
+  }
+
+  // Toggle menu item availability
+  async function handleAvailabilityToggle(item: MenuItem) {
+    const newAvailability = item.is_available === false;
+
+    setUpdatingAvailabilityId(item.id);
+    setMessage("");
+    setError("");
+
+    try {
+      const response = await fetch("/api/menu", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: item.id,
+          is_available: newAvailability,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Could not update item availability."
+        );
+      }
+
+      setItems((previous) =>
+        previous.map((current) =>
+          current.id === item.id
+            ? { ...current, is_available: newAvailability }
+            : current
+        )
+      );
+
+      setMessage(
+        newAvailability
+          ? `${item.name} is now available.`
+          : `${item.name} is now unavailable.`
+      );
+
+      addActivity(
+        newAvailability ? "Dish made available" : "Dish made unavailable",
+        item.name
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not update item availability."
+      );
+    } finally {
+      setUpdatingAvailabilityId(null);
     }
   }
 
@@ -300,7 +344,7 @@ export default function AdminDashboard() {
     return () => window.removeEventListener("keydown", handleEscape);
   }, [sidebarOpen]);
 
-  // AUTOMATIC DISH IMAGE SEARCH
+  // Automatic dish image search
   useEffect(() => {
     if (editingId !== null || manualImage) {
       setAutoImageLoading(false);
@@ -326,17 +370,13 @@ export default function AdminDashboard() {
       setPreviewUrl("");
       setImageResults([]);
       setSelectedImageName("");
-      setMessage("");
-      setError("");
 
       try {
         const response = await fetch(
           `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(dishName)}`
         );
 
-        if (!response.ok) {
-          throw new Error("Automatic image service is unavailable.");
-        }
+        if (!response.ok) throw new Error("Image service unavailable.");
 
         const data: {
           meals?: Array<{
@@ -354,8 +394,7 @@ export default function AdminDashboard() {
               idMeal: string;
               strMeal: string;
               strMealThumb: string;
-            } =>
-              Boolean(meal.idMeal && meal.strMeal && meal.strMealThumb)
+            } => Boolean(meal.idMeal && meal.strMeal && meal.strMealThumb)
           )
           .map((meal) => ({
             idMeal: meal.idMeal,
@@ -380,13 +419,11 @@ export default function AdminDashboard() {
             setMessage("Exact dish image found and selected!");
             setError("");
           } else if (results.length > 0) {
-            setMessage("Choose the correct image from the suggestions below.");
+            setMessage("Choose the correct image from the suggestions.");
             setError("");
           } else {
             setMessage("");
-            setError(
-              "No automatic image found. Please upload the correct image manually."
-            );
+            setError("No automatic image found. Please upload an image.");
           }
         }
       } catch {
@@ -395,10 +432,7 @@ export default function AdminDashboard() {
           setPreviewUrl("");
           setImageResults([]);
           setSelectedImageName("");
-          setMessage("");
-          setError(
-            "Automatic image search is unavailable. Please upload an image manually."
-          );
+          setError("Automatic image search is unavailable. Upload manually.");
         }
       } finally {
         if (!cancelled) setAutoImageLoading(false);
@@ -411,7 +445,7 @@ export default function AdminDashboard() {
     };
   }, [name, editingId, manualImage]);
 
-  // CATEGORIES
+  // Categories
   const categories = useMemo(() => {
     const existing = items
       .map((item) => item.category?.trim())
@@ -426,7 +460,7 @@ export default function AdminDashboard() {
     );
   }, [items]);
 
-  // MENU STATISTICS
+  // Menu statistics
   const stats = useMemo(() => {
     const total = items.length;
     const totalValue = items.reduce(
@@ -434,12 +468,10 @@ export default function AdminDashboard() {
       0
     );
     const imageCount = items.filter((item) => Boolean(item.image_url)).length;
-
     const highestPrice = items.reduce(
       (highest, item) => Math.max(highest, Number(item.price) || 0),
       0
     );
-
     const lowestPrice = total
       ? items.reduce(
           (lowest, item) => Math.min(lowest, Number(item.price) || 0),
@@ -461,7 +493,7 @@ export default function AdminDashboard() {
     };
   }, [items]);
 
-  // ORDER STATISTICS
+  // Order statistics
   const orderStats = useMemo(() => {
     const count = (status: OrderStatus) =>
       orders.filter((order) => order.status === status).length;
@@ -475,13 +507,13 @@ export default function AdminDashboard() {
       revenue: orders
         .filter((order) => order.status === "Completed")
         .reduce(
-          (sum, order) => sum + Number(order.total_amount || 0),
+          (sum, order) => sum + (Number(order.total_amount) || 0),
           0
         ),
     };
   }, [orders]);
 
-  // ANALYTICS
+  // Analytics
   const analytics = useMemo(() => {
     const now = new Date();
     const startOfDay = new Date(now);
@@ -505,20 +537,16 @@ export default function AdminDashboard() {
 
     const currentOrders = completedOrders.filter((order) => {
       const time = new Date(order.created_at).getTime();
-      return (
-        Number.isFinite(time) &&
+      return Number.isFinite(time) &&
         time >= periodStart.getTime() &&
-        time <= now.getTime()
-      );
+        time <= now.getTime();
     });
 
     const previousOrders = completedOrders.filter((order) => {
       const time = new Date(order.created_at).getTime();
-      return (
-        Number.isFinite(time) &&
+      return Number.isFinite(time) &&
         time >= previousStart.getTime() &&
-        time < periodStart.getTime()
-      );
+        time < periodStart.getTime();
     });
 
     const sumRevenue = (list: Order[]) =>
@@ -530,17 +558,13 @@ export default function AdminDashboard() {
     const revenue = sumRevenue(currentOrders);
     const previousRevenue = sumRevenue(previousOrders);
 
-    const revenueChange =
-      previousRevenue > 0
-        ? ((revenue - previousRevenue) / previousRevenue) * 100
-        : revenue > 0
-          ? 100
-          : 0;
+    const revenueChange = previousRevenue > 0
+      ? ((revenue - previousRevenue) / previousRevenue) * 100
+      : revenue > 0 ? 100 : 0;
 
     const unitsSold = currentOrders.reduce(
       (sum, order) =>
-        sum +
-        order.items.reduce(
+        sum + order.items.reduce(
           (itemSum, item) => itemSum + (Number(item.quantity) || 0),
           0
         ),
@@ -552,7 +576,8 @@ export default function AdminDashboard() {
       { quantity: number; revenue: number }
     >();
 
-    completedOrders.forEach((order) => {
+    // Only count dishes from the selected period
+    currentOrders.forEach((order) => {
       order.items.forEach((item) => {
         const current = dishMap.get(item.item_name) || {
           quantity: 0,
@@ -582,11 +607,9 @@ export default function AdminDashboard() {
       const amount = completedOrders
         .filter((order) => {
           const time = new Date(order.created_at).getTime();
-          return (
-            Number.isFinite(time) &&
+          return Number.isFinite(time) &&
             time >= date.getTime() &&
-            time < nextDate.getTime()
-          );
+            time < nextDate.getTime();
         })
         .reduce(
           (sum, order) => sum + (Number(order.total_amount) || 0),
@@ -616,14 +639,17 @@ export default function AdminDashboard() {
       topDishes,
       lastSevenDays,
       maxDailyRevenue,
-      pendingOrders: orders.filter((order) => order.status === "Pending")
-        .length,
+      pendingOrders: orders.filter(
+        (order) => order.status === "Pending"
+      ).length,
       statusCounts: ORDER_STATUSES.map((status) => ({
         status,
         count: orders.filter((order) => order.status === status).length,
       })),
     };
-  }, [orders, analyticsPeriod]);  // FILTERED MENU
+  }, [orders, analyticsPeriod]);
+
+  // Filter menu
   const filteredItems = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
 
@@ -634,7 +660,6 @@ export default function AdminDashboard() {
         (item.category || "Uncategorized").toLowerCase().includes(term);
 
       const itemPrice = Number(item.price);
-
       const matchesPrice =
         filter === "all" ||
         (filter === "low" && itemPrice < 500) ||
@@ -649,21 +674,16 @@ export default function AdminDashboard() {
 
     return [...result].sort((a, b) => {
       switch (sortBy) {
-        case "oldest":
-          return a.id - b.id;
-        case "price-low":
-          return Number(a.price) - Number(b.price);
-        case "price-high":
-          return Number(b.price) - Number(a.price);
-        case "name":
-          return a.name.localeCompare(b.name);
-        default:
-          return b.id - a.id;
+        case "oldest": return a.id - b.id;
+        case "price-low": return Number(a.price) - Number(b.price);
+        case "price-high": return Number(b.price) - Number(a.price);
+        case "name": return a.name.localeCompare(b.name);
+        default: return b.id - a.id;
       }
     });
   }, [items, searchTerm, filter, categoryFilter, sortBy]);
 
-  // FILTERED ORDERS
+  // Filter orders
   const filteredOrders = useMemo(() => {
     const term = ordersSearch.trim().toLowerCase();
 
@@ -671,8 +691,8 @@ export default function AdminDashboard() {
       const matchesSearch =
         String(order.id).includes(term) ||
         order.customer_name.toLowerCase().includes(term) ||
-        order.phone.toLowerCase().includes(term) ||
-        order.address.toLowerCase().includes(term) ||
+        (order.phone || "").toLowerCase().includes(term) ||
+        (order.address || "").toLowerCase().includes(term) ||
         order.items.some((item) =>
           item.item_name.toLowerCase().includes(term)
         );
@@ -685,7 +705,7 @@ export default function AdminDashboard() {
     });
   }, [orders, ordersSearch, ordersStatusFilter]);
 
-  // MENU FORM
+  // Menu form helpers
   function resetForm() {
     setEditingId(null);
     setName("");
@@ -721,7 +741,6 @@ export default function AdminDashboard() {
     setSidebarOpen(false);
     setMessage("");
     setError("");
-
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -762,7 +781,6 @@ export default function AdminDashboard() {
       });
 
       const data = await response.json();
-
       if (!response.ok) {
         throw new Error(data.message || "Image upload failed.");
       }
@@ -797,8 +815,12 @@ export default function AdminDashboard() {
       return;
     }
 
-    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
-      setError("Please enter a valid price greater than zero.");
+    if (
+      !Number.isFinite(numericPrice) ||
+      numericPrice <= 0 ||
+      numericPrice > 10000000
+    ) {
+      setError("Price must be greater than zero and cannot exceed PKR 10,000,000.");
       return;
     }
 
@@ -820,7 +842,7 @@ export default function AdminDashboard() {
         body: JSON.stringify({
           id: editingId,
           name: cleanName,
-          price,
+          price: numericPrice,
           description: description.trim(),
           image_url: imageUrl,
           category: cleanCategory,
@@ -828,7 +850,6 @@ export default function AdminDashboard() {
       });
 
       const data = await response.json();
-
       if (!response.ok) {
         throw new Error(data.message || "Menu operation failed.");
       }
@@ -859,7 +880,6 @@ export default function AdminDashboard() {
     }
 
     const deletedItem = items.find((item) => item.id === id);
-
     setDeletingId(id);
     setMessage("");
     setError("");
@@ -872,7 +892,6 @@ export default function AdminDashboard() {
       });
 
       const data = await response.json();
-
       if (!response.ok) {
         throw new Error(data.message || "Could not delete item.");
       }
@@ -881,7 +900,6 @@ export default function AdminDashboard() {
 
       setMessage("Menu item deleted successfully!");
       addActivity("Menu item deleted", deletedItem?.name || `Item #${id}`);
-
       await fetchMenu();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -890,11 +908,16 @@ export default function AdminDashboard() {
     }
   }
 
-  // PASSWORD
+  // Change password using Better Auth
   async function handleChangePassword(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setMessage("");
     setError("");
+
+    if (!currentPassword) {
+      setError("Please enter your current password.");
+      return;
+    }
 
     if (newPassword !== confirmPassword) {
       setError("New passwords do not match.");
@@ -909,26 +932,25 @@ export default function AdminDashboard() {
     setChangingPassword(true);
 
     try {
-      const response = await fetch("/api/auth/change-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          currentPassword,
-          newPassword,
-          confirmPassword,
-        }),
+      const { error: authError } = await authClient.changePassword({
+        currentPassword,
+        newPassword,
+        revokeOtherSessions: true,
       });
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Password change failed.");
+      if (authError) {
+        throw new Error(authError.message || "Password change failed.");
       }
 
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+
       window.alert(
-        "Password changed successfully. Please login with your new password."
+        "Password changed successfully. Please login again."
       );
 
+      await authClient.signOut();
       router.replace("/login");
       router.refresh();
     } catch (err) {
@@ -940,11 +962,10 @@ export default function AdminDashboard() {
     }
   }
 
-  // LOGOUT
+  // Logout using Better Auth
   async function handleLogout() {
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST" });
-      if (!response.ok) throw new Error("Logout request failed.");
+      await authClient.signOut();
     } catch (err) {
       console.error("Logout error:", err);
     } finally {
@@ -953,8 +974,8 @@ export default function AdminDashboard() {
     }
   }
 
-  // NAVIGATION
-  const navigation: { id: Tab; label: string; icon: string }[] = [
+  // Navigation
+  const navigation: NavigationItem[] = [
     { id: "overview", label: "Overview", icon: "▦" },
     { id: "menu", label: "Menu Management", icon: "☷" },
     { id: "orders", label: "Orders Management", icon: "🛍" },
@@ -968,11 +989,10 @@ export default function AdminDashboard() {
     setSidebarOpen(false);
     setMessage("");
     setError("");
-
     if (tab !== "menu") resetForm();
   }
 
-  // INVOICE HELPERS
+  // Invoice helpers
   function escapeHTML(value: unknown) {
     return String(value ?? "").replace(/[&<>"']/g, (char) => {
       const entities: Record<string, string> = {
@@ -982,12 +1002,11 @@ export default function AdminDashboard() {
         '"': "&quot;",
         "'": "&#39;",
       };
-
       return entities[char];
     });
   }
 
-  function printInvoice(order: Order) {
+  function printInvoice(order: SelectedOrder) {
     const printWindow = window.open("", "_blank", "width=850,height=700");
 
     if (!printWindow) {
@@ -995,18 +1014,14 @@ export default function AdminDashboard() {
       return;
     }
 
-    const rows = order.items
-      .map(
-        (item) => `
-        <tr>
-          <td>${escapeHTML(item.item_name)}</td>
-          <td>${item.quantity}</td>
-          <td>PKR ${Number(item.price).toLocaleString("en-PK")}</td>
-          <td>PKR ${(Number(item.price) * item.quantity).toLocaleString("en-PK")}</td>
-        </tr>
-      `
-      )
-      .join("");
+    const rows = order.items.map((item) => `
+      <tr>
+        <td>${escapeHTML(item.item_name)}</td>
+        <td>${item.quantity}</td>
+        <td>PKR ${Number(item.price).toLocaleString("en-PK")}</td>
+        <td>PKR ${(Number(item.price) * item.quantity).toLocaleString("en-PK")}</td>
+      </tr>
+    `).join("");
 
     const invoiceHTML = `
       <!DOCTYPE html>
@@ -1049,7 +1064,6 @@ export default function AdminDashboard() {
               <p class="muted">${escapeHTML(formatDate(order.created_at))}</p>
             </div>
           </div>
-
           <div class="details">
             <div>
               <h2>Customer Details</h2>
@@ -1064,7 +1078,6 @@ export default function AdminDashboard() {
               <p><strong>Status:</strong> <span class="status">${escapeHTML(order.status)}</span></p>
             </div>
           </div>
-
           <h2>Order Items</h2>
           <table>
             <thead>
@@ -1072,13 +1085,11 @@ export default function AdminDashboard() {
             </thead>
             <tbody>${rows}</tbody>
           </table>
-
           <div class="total">
             Total: PKR ${Number(order.total_amount).toLocaleString("en-PK", {
               maximumFractionDigits: 2,
             })}
           </div>
-
           <div class="footer">
             <p>Thank you for choosing SAVORA.</p>
             <p>We appreciate your order!</p>
@@ -1135,123 +1146,47 @@ export default function AdminDashboard() {
   return (
     <main className="min-h-screen w-full overflow-x-hidden bg-[#11120f] text-[#eee9df]">
       {/* MOBILE HEADER */}
-      <div className="sticky top-0 z-30 lg:hidden flex items-center justify-between gap-3 px-4 sm:px-5 py-4 border-b border-[#c6aa79]/15 bg-[#191a16]/95 backdrop-blur-md">
+      <div className="sticky top-0 z-30 lg:hidden flex items-center justify-between gap-3 px-4 py-4 border-b border-[#c6aa79]/15 bg-[#191a16]/95 backdrop-blur-md">
         <div>
           <p className="text-[#c6aa79] tracking-[5px] text-sm font-semibold">
             SAVORA
           </p>
           <p className="text-xs text-gray-500 mt-1">Admin Panel</p>
         </div>
-
         <button
           type="button"
           onClick={() => setSidebarOpen(!sidebarOpen)}
           aria-expanded={sidebarOpen}
           aria-controls="savora-admin-sidebar"
-          className="shrink-0 border border-[#c6aa79]/30 rounded-lg px-4 py-2.5 text-sm text-[#c6aa79] hover:bg-[#c6aa79]/10 transition"
+          className="border border-[#c6aa79]/30 rounded-lg px-4 py-2.5 text-sm text-[#c6aa79]"
         >
           {sidebarOpen ? "Close ✕" : "☰ Menu"}
         </button>
       </div>
 
       <div className="flex min-h-screen w-full">
-        {sidebarOpen && (
-          <button
-            type="button"
-            aria-label="Close navigation menu"
-            onClick={() => setSidebarOpen(false)}
-            className="fixed inset-0 z-40 bg-black/70 backdrop-blur-[2px] lg:hidden"
-          />
-        )}
+        <Sidebar
+          navigation={navigation}
+          activeTab={activeTab}
+          sidebarOpen={sidebarOpen}
+          setSidebarOpen={setSidebarOpen}
+          pendingOrders={orderStats.pending}
+          navigate={navigate}
+          onViewWebsite={() => router.push("/")}
+          onLogout={handleLogout}
+        />
 
-        {/* SIDEBAR */}
-        <aside
-          id="savora-admin-sidebar"
-          aria-label="Admin navigation"
-          className={`fixed inset-y-0 left-0 z-50 w-[min(86vw,300px)] overflow-y-auto bg-[#191a16] border-r border-[#c6aa79]/15 p-5 sm:p-6 transition-transform duration-300 ease-in-out ${
-            sidebarOpen ? "translate-x-0" : "-translate-x-full"
-          } lg:translate-x-0 lg:static lg:z-auto lg:w-[260px] lg:min-h-screen lg:h-screen lg:sticky lg:top-0 lg:shrink-0`}
-        >
-          <div className="mb-8 lg:mb-12">
-            <p className="text-[#c6aa79] tracking-[6px] text-xl font-semibold">
-              SAVORA
-            </p>
-            <p className="text-gray-500 text-xs tracking-[2px] mt-2">
-              RESTAURANT MANAGEMENT
-            </p>
-          </div>
-
-          <p className="text-[10px] text-gray-500 tracking-[3px] mb-4">
-            WORKSPACE
-          </p>
-
-          <nav className="space-y-2">
-            {navigation.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => navigate(item.id)}
-                className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl text-sm text-left transition ${
-                  activeTab === item.id
-                    ? "bg-[#c6aa79] text-[#171713] font-semibold shadow-lg"
-                    : "text-gray-400 hover:bg-white/5 hover:text-white"
-                }`}
-              >
-                <span className="text-lg">{item.icon}</span>
-                <span>{item.label}</span>
-
-                {item.id === "orders" && orderStats.pending > 0 && (
-                  <span className="ml-auto text-xs bg-red-500 text-white rounded-full px-2 py-1">
-                    {orderStats.pending}
-                  </span>
-                )}
-              </button>
-            ))}
-          </nav>
-
-          <div className="mt-8 lg:mt-12 border-t border-white/10 pt-6">
-            <p className="text-[10px] text-gray-500 tracking-[3px] mb-4">
-              QUICK LINKS
-            </p>
-
-            <button
-              onClick={() => router.push("/")}
-              className="w-full text-left text-sm text-gray-400 hover:text-[#c6aa79] py-3"
-            >
-              ↗ View Website
-            </button>
-
-            <button
-              onClick={handleLogout}
-              className="w-full text-left text-sm text-red-400 hover:text-red-300 py-3"
-            >
-              ↗ Sign Out
-            </button>
-          </div>
-
-          <div className="mt-8 lg:mt-12 p-4 rounded-xl bg-[#25251f] border border-[#c6aa79]/15">
-            <p className="text-[#c6aa79] text-xs tracking-widest">
-              SAVORA ADMIN
-            </p>
-            <p className="text-gray-400 text-xs mt-2">
-              Secure management workspace
-            </p>
-            <div className="flex items-center gap-2 mt-4">
-              <span className="w-2 h-2 rounded-full bg-green-500" />
-              <span className="text-xs text-gray-400">Session active</span>
-            </div>
-          </div>
-        </aside>
-
-        {/* MAIN CONTENT */}
+                    {/* MAIN CONTENT */}
         <div className="flex-1 min-w-0 w-full">
           <header className="hidden lg:flex justify-between items-center px-8 py-5 border-b border-white/10 bg-[#151612]">
             <div>
-              <p className="text-xs text-gray-500">SAVORA / ADMINISTRATION</p>
+              <p className="text-xs text-gray-500">
+                SAVORA / ADMINISTRATION
+              </p>
               <h1 className="text-xl font-serif mt-1">
                 {navigation.find((item) => item.id === activeTab)?.label}
               </h1>
             </div>
-
             <div className="flex items-center gap-4">
               <span className="text-xs text-gray-400">Administrator</span>
               <div className="w-10 h-10 rounded-full bg-[#c6aa79] text-[#171713] flex items-center justify-center font-semibold">
@@ -1267,1468 +1202,153 @@ export default function AdminDashboard() {
                 ✓ {message}
               </div>
             )}
-
             {error && (
               <div className="mb-6 border border-red-500/30 bg-red-500/10 text-red-400 p-4 rounded-xl text-sm">
                 {error}
               </div>
             )}
 
-            {/* OVERVIEW */}
             {activeTab === "overview" && (
-              <section>
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
-                  <div>
-                    <p className="text-[#c6aa79] text-xs tracking-[4px]">
-                      DASHBOARD OVERVIEW
-                    </p>
-                    <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif mt-3 break-words">
-                      Welcome to SAVORA
-                    </h2>
-                    <p className="text-gray-500 mt-2 text-sm">
-                      Your restaurant management at a glance.
-                    </p>
-                  </div>
-
-                  <button
-                    onClick={() => {
-                      fetchMenu(true);
-                      fetchOrders(true);
-                    }}
-                    disabled={refreshing || ordersRefreshing}
-                    className="border border-[#c6aa79]/30 text-[#c6aa79] px-5 py-3 rounded-xl text-sm hover:bg-[#c6aa79]/10 disabled:opacity-50"
-                  >
-                    {refreshing || ordersRefreshing
-                      ? "Refreshing..."
-                      : "↻ Refresh Dashboard"}
-                  </button>
-                </div>
-
-                <div className="grid sm:grid-cols-2 xl:grid-cols-5 gap-5">
-                  {statCards.map((card) => (
-                    <div key={card.label} className={cardClass}>
-                      <div className="flex justify-between items-center gap-2">
-                        <p className="text-gray-400 text-sm">{card.label}</p>
-                        <span className={`text-2xl ${card.color}`}>
-                          {card.icon}
-                        </span>
-                      </div>
-                      <h3 className="text-2xl md:text-3xl font-serif mt-6 break-words">
-                        {card.value}
-                      </h3>
-                      <p className="text-xs text-gray-500 mt-3">
-                        {card.description}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-
-                {/* ORDER OVERVIEW */}
-                <div className="mt-8">
-                  <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
-                    <div>
-                      <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                        ORDER MANAGEMENT
-                      </p>
-                      <h3 className="text-xl sm:text-2xl font-serif mt-2">
-                        Order Overview
-                      </h3>
-                    </div>
-                    <button
-                      onClick={() => navigate("orders")}
-                      className="text-sm text-[#c6aa79] hover:underline"
-                    >
-                      View All Orders →
-                    </button>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {[
-                      {
-                        label: "Total Orders",
-                        value: orderStats.total,
-                        color: "text-[#c6aa79]",
-                      },
-                      {
-                        label: "Pending Orders",
-                        value: orderStats.pending,
-                        color: "text-yellow-400",
-                      },
-                      {
-                        label: "Preparing Orders",
-                        value: orderStats.preparing,
-                        color: "text-blue-400",
-                      },
-                      {
-                        label: "Completed Orders",
-                        value: orderStats.completed,
-                        color: "text-green-400",
-                      },
-                    ].map((card) => (
-                      <div key={card.label} className={cardClass}>
-                        <p className="text-sm text-gray-400">{card.label}</p>
-                        <h3
-                          className={`text-3xl font-serif mt-4 ${card.color}`}
-                        >
-                          {ordersLoading ? "..." : card.value}
-                        </h3>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className={`${cardClass} mt-4`}>
-                    <p className="text-xs text-gray-500">
-                      REVENUE FROM COMPLETED ORDERS
-                    </p>
-                    <p className="text-2xl text-green-400 font-serif mt-3">
-                      {currency(orderStats.revenue)}
-                    </p>
-                  </div>
-                </div>
-
-                {/* MENU INSIGHTS */}
-                <div className="grid lg:grid-cols-2 gap-5 mt-8">
-                  <div className={cardClass}>
-                    <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                      MENU INSIGHTS
-                    </p>
-                    <h3 className="text-xl sm:text-2xl font-serif mt-2">
-                      Menu overview
-                    </h3>
-
-                    <div className="space-y-5 mt-7">
-                      {[
-                        ["Highest priced dish", currency(stats.highestPrice)],
-                        ["Lowest priced dish", currency(stats.lowestPrice)],
-                        ["Total categories", String(stats.categoryCount)],
-                        ["Items with images", String(stats.imageCount)],
-                        ["Items without images", String(stats.withoutImage)],
-                      ].map(([label, value]) => (
-                        <div
-                          key={label}
-                          className="flex justify-between gap-3 border-b border-white/10 pb-4 last:border-0"
-                        >
-                          <span className="text-sm text-gray-400">{label}</span>
-                          <span className="text-sm font-semibold text-[#c6aa79]">
-                            {value}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <button
-                      onClick={() => navigate("menu")}
-                      className="mt-7 w-full border border-[#c6aa79]/30 text-[#c6aa79] py-3 rounded-xl text-sm hover:bg-[#c6aa79]/10"
-                    >
-                      Open Menu Management →
-                    </button>
-                  </div>
-
-                  <div className={cardClass}>
-                    <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                      IMAGE COMPLETION
-                    </p>
-                    <h3 className="text-xl sm:text-2xl font-serif mt-2">
-                      Menu photography
-                    </h3>
-
-                    <div className="mt-8">
-                      <div className="flex justify-between text-sm mb-3">
-                        <span className="text-gray-400">Images available</span>
-                        <span className="text-[#c6aa79]">
-                          {stats.total > 0
-                            ? Math.round(
-                                (stats.imageCount / stats.total) * 100
-                              )
-                            : 0}
-                          %
-                        </span>
-                      </div>
-
-                      <div className="w-full h-3 bg-[#11120f] rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[#c6aa79] rounded-full transition-all"
-                          style={{
-                            width: `${
-                              stats.total > 0
-                                ? (stats.imageCount / stats.total) * 100
-                                : 0
-                            }%`,
-                          }}
-                        />
-                      </div>
-
-                      <p className="text-xs text-gray-500 mt-4">
-                        {stats.imageCount} of {stats.total} menu items have an
-                        image.
-                      </p>
-                    </div>
-
-                    {stats.withoutImage > 0 && (
-                      <button
-                        onClick={() => {
-                          setFilter("all");
-                          setCategoryFilter("all");
-                          setSearchTerm("");
-                          navigate("menu");
-                        }}
-                        className="mt-7 w-full border border-orange-400/30 text-orange-300 py-3 rounded-xl text-sm hover:bg-orange-400/10"
-                      >
-                        Review Menu Images →
-                      </button>
-                    )}
-
-                    {stats.withoutImage === 0 && stats.total > 0 && (
-                      <p className="mt-7 text-sm text-green-400">
-                        ✓ Every menu item has an image.
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* QUICK ACTIONS */}
-                <div className={`${cardClass} mt-8`}>
-                  <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                    QUICK ACTIONS
-                  </p>
-                  <h3 className="text-xl sm:text-2xl font-serif mt-2">
-                    Manage your restaurant
-                  </h3>
-
-                  <div className="grid sm:grid-cols-3 gap-4 mt-6">
-                    <button
-                      onClick={() => {
-                        resetForm();
-                        navigate("menu");
-                      }}
-                      className="text-left p-5 rounded-xl bg-[#c6aa79] text-[#171713] hover:bg-[#ddc397]"
-                    >
-                      <span className="text-2xl">＋</span>
-                      <p className="font-semibold mt-3">Add New Menu Item</p>
-                      <p className="text-xs mt-1 opacity-70">
-                        Create a new restaurant menu entry
-                      </p>
-                    </button>
-
-                    <button
-                      onClick={() => navigate("menu")}
-                      className="text-left p-5 rounded-xl border border-[#c6aa79]/30 hover:bg-white/5"
-                    >
-                      <span className="text-2xl text-[#c6aa79]">☷</span>
-                      <p className="font-semibold mt-3">Manage Menu</p>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Edit, search and delete menu items
-                      </p>
-                    </button>
-
-                    <button
-                      onClick={() => navigate("orders")}
-                      className="text-left p-5 rounded-xl border border-[#c6aa79]/30 hover:bg-white/5"
-                    >
-                      <span className="text-2xl text-[#c6aa79]">🛍</span>
-                      <p className="font-semibold mt-3">Manage Orders</p>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Review customer orders and update status
-                      </p>
-                    </button>
-                  </div>
-                </div>
-
-                {/* ACTIVITY */}
-                <div className={`${cardClass} mt-8`}>
-                  <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                    ACTIVITY LOG
-                  </p>
-                  <h3 className="text-xl font-serif mt-2">Recent Activity</h3>
-
-                  {activities.length === 0 ? (
-                    <p className="text-sm text-gray-500 mt-6">
-                      No recent activity in this session.
-                    </p>
-                  ) : (
-                    <div className="mt-6 space-y-4">
-                      {activities.map((activity) => (
-                        <div
-                          key={activity.id}
-                          className="flex justify-between gap-4 border-b border-white/5 pb-4 last:border-0"
-                        >
-                          <div>
-                            <p className="text-sm font-medium">
-                              {activity.title}
-                            </p>
-                            <p className="text-xs text-gray-500 mt-1">
-                              {activity.detail}
-                            </p>
-                          </div>
-                          <span className="text-xs text-gray-500 whitespace-nowrap">
-                            {activity.time}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </section>
+              <Overview
+                statCards={statCards}
+                cardClass={cardClass}
+                orderStats={orderStats}
+                stats={stats}
+                activities={activities}
+                ordersLoading={ordersLoading}
+                refreshing={refreshing}
+                ordersRefreshing={ordersRefreshing}
+                currency={currency}
+                fetchMenu={fetchMenu}
+                fetchOrders={fetchOrders}
+                navigate={navigate}
+                setFilter={setFilter}
+                setCategoryFilter={setCategoryFilter}
+                setSearchTerm={setSearchTerm}
+                resetForm={resetForm}
+              />
             )}
 
-            {/* MENU MANAGEMENT */}
-            {activeTab === "menu" && (
-              <section>
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
-                  <div>
-                    <p className="text-[#c6aa79] text-xs tracking-[4px]">
-                      RESTAURANT CATALOG
-                    </p>
-                    <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif mt-3">
-                      Menu Management
-                    </h2>
-                    <p className="text-gray-500 text-sm mt-2">
-                      Add, update, search and manage your menu items.
-                    </p>
-                  </div>
-                  <div className="text-sm text-gray-400">
-                    Total items:{" "}
-                    <span className="text-[#c6aa79] font-semibold">
-                      {items.length}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid xl:grid-cols-3 gap-6">
-                  {/* FORM */}
-                  <div className={`${cardClass} xl:col-span-1 h-fit`}>
-                    <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                      {editingId !== null ? "UPDATE ITEM" : "NEW ENTRY"}
-                    </p>
-                    <h3 className="text-2xl font-serif mt-2 mb-6">
-                      {editingId !== null ? "Edit Menu Item" : "Add Menu Item"}
-                    </h3>
-
-                    <form onSubmit={handleSubmit} className="space-y-5">
-                      <div>
-                        <label className="text-xs text-gray-400 block mb-2">
-                          ITEM NAME
-                        </label>
-                        <input
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
-                          placeholder="e.g. Chicken Burger"
-                          required
-                          maxLength={100}
-                          className={inputClass}
-                        />
-                      </div>
-
-                      <div>
-                        <label className="text-xs text-gray-400 block mb-2">
-                          CATEGORY
-                        </label>
-                        <input
-                          list="savora-categories"
-                          value={category}
-                          onChange={(e) => setCategory(e.target.value)}
-                          placeholder="Select or type a category"
-                          maxLength={100}
-                          required
-                          className={inputClass}
-                        />
-                        <datalist id="savora-categories">
-                          {categories.map((cat) => (
-                            <option key={cat} value={cat} />
-                          ))}
-                        </datalist>
-                      </div>
-
-                      <div>
-                        <label className="text-xs text-gray-400 block mb-2">
-                          PRICE (PKR)
-                        </label>
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="0.01"
-                          value={price}
-                          onChange={(e) => setPrice(e.target.value)}
-                          placeholder="450"
-                          required
-                          className={inputClass}
-                        />
-                      </div>
-
-                      <div>
-                        <label className="text-xs text-gray-400 block mb-2">
-                          DESCRIPTION
-                        </label>
-                        <textarea
-                          value={description}
-                          onChange={(e) => setDescription(e.target.value)}
-                          placeholder="Describe your menu item..."
-                          rows={4}
-                          maxLength={1000}
-                          className={inputClass}
-                        />
-                        <p className="text-right text-[10px] text-gray-600 mt-1">
-                          {description.length}/1000
-                        </p>
-                      </div>
-
-                      {/* AUTOMATIC / MANUAL IMAGE */}
-                      <div>
-                        <label className="text-xs text-gray-400 block mb-2">
-                          DISH IMAGE
-                        </label>
-
-                        <div className="mb-3 rounded-xl border border-[#c6aa79]/20 bg-[#11120f] p-3">
-                          <p className="text-xs text-[#c6aa79] font-semibold">
-                            AUTOMATIC IMAGE SEARCH
-                          </p>
-                          <p className="text-xs text-gray-400 mt-1">
-                            Enter a dish name to find matching images. Select
-                            the correct image below.
-                          </p>
-
-                          {autoImageLoading && (
-                            <p className="text-xs text-yellow-400 mt-3">
-                              Searching dish images...
-                            </p>
-                          )}
-
-                          {!autoImageLoading && imageResults.length > 0 && (
-                            <div className="mt-4">
-                              <p className="text-xs text-gray-400 mb-3">
-                                {selectedImageName
-                                  ? `Selected: ${selectedImageName}`
-                                  : "Choose the correct dish image:"}
-                              </p>
-
-                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                                {imageResults.map((result) => {
-                                  const selected =
-                                    imageUrl === result.strMealThumb &&
-                                    !manualImage;
-
-                                  return (
-                                    <button
-                                      key={result.idMeal}
-                                      type="button"
-                                      onClick={() => {
-                                        setManualImage(false);
-                                        setImageUrl(result.strMealThumb);
-                                        setPreviewUrl(result.strMealThumb);
-                                        setSelectedImageName(result.strMeal);
-                                        setMessage(
-                                          `Image selected: ${result.strMeal}`
-                                        );
-                                        setError("");
-                                      }}
-                                      className={`overflow-hidden rounded-xl border text-left transition ${
-                                        selected
-                                          ? "border-[#c6aa79] ring-2 ring-[#c6aa79]/40"
-                                          : "border-white/10 hover:border-[#c6aa79]/60"
-                                      }`}
-                                    >
-                                      <img
-                                        src={result.strMealThumb}
-                                        alt={result.strMeal}
-                                        className="w-full h-24 object-cover"
-                                      />
-                                      <span className="block p-2 text-[11px] text-gray-300 truncate">
-                                        {result.strMeal}
-                                      </span>
-                                      {selected && (
-                                        <span className="block px-2 pb-2 text-[10px] text-green-400">
-                                          ✓ Selected
-                                        </span>
-                                      )}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          )}
-
-                          {!autoImageLoading &&
-                            imageResults.length === 0 &&
-                            name.trim() &&
-                            !editingId &&
-                            !manualImage &&
-                            !imageUrl && (
-                              <p className="text-xs text-gray-500 mt-3">
-                                No suggestions yet. Try another dish name or
-                                upload an image below.
-                              </p>
-                            )}
-                        </div>
-
-                        <label
-                          htmlFor="dish-image"
-                          className="flex flex-col items-center justify-center w-full min-h-[110px] border border-dashed border-[#c6aa79]/40 rounded-xl bg-[#11120f] cursor-pointer hover:bg-white/5 p-4"
-                        >
-                          <span className="text-2xl text-[#c6aa79]">↑</span>
-                          <span className="text-sm text-gray-300 mt-2">
-                            {uploading
-                              ? "Uploading image..."
-                              : "Choose or replace dish image"}
-                          </span>
-                          <span className="text-xs text-gray-500 mt-1">
-                            Manual upload: JPG, PNG or WebP · Max 5 MB
-                          </span>
-                          <input
-                            id="dish-image"
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            onChange={handleImageChange}
-                            disabled={uploading || submitting}
-                            className="hidden"
-                          />
-                        </label>
-
-                        {previewUrl && (
-                          <div className="mt-4">
-                            <p className="text-xs text-gray-400 mb-2">
-                              IMAGE PREVIEW
-                            </p>
-                            <div className="overflow-hidden rounded-xl border border-[#c6aa79]/20">
-                              <img
-                                src={previewUrl}
-                                alt="Dish preview"
-                                className="w-full h-44 object-cover"
-                              />
-                            </div>
-
-                            {imageUrl && (
-                              <p className="text-xs text-green-400 mt-2">
-                                ✓{" "}
-                                {manualImage
-                                  ? "Image uploaded to Cloudinary"
-                                  : selectedImageName
-                                    ? `Selected: ${selectedImageName}`
-                                    : "Dish image selected automatically"}
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {manualImage && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setManualImage(false);
-                              setImageUrl("");
-                              setPreviewUrl("");
-                              setImageResults([]);
-                              setSelectedImageName("");
-
-                              const fileInput = document.getElementById(
-                                "dish-image"
-                              ) as HTMLInputElement | null;
-
-                              if (fileInput) fileInput.value = "";
-                            }}
-                            className="text-xs text-[#c6aa79] mt-3 hover:underline"
-                          >
-                            Use automatic image selection again
-                          </button>
-                        )}
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={submitting || uploading || autoImageLoading}
-                        className="w-full bg-[#c6aa79] text-[#171713] py-3 rounded-xl text-sm font-semibold hover:bg-[#ddc397] disabled:opacity-50"
-                      >
-                        {uploading
-                          ? "Uploading Image..."
-                          : autoImageLoading
-                            ? "Finding Dish Image..."
-                            : submitting
-                              ? "Please wait..."
-                              : editingId !== null
-                                ? "Update Menu Item"
-                                : "＋ Add Menu Item"}
-                      </button>
-
-                      {editingId !== null && (
-                        <button
-                          type="button"
-                          onClick={resetForm}
-                          className="w-full border border-white/20 text-gray-300 py-3 rounded-xl text-sm hover:bg-white/5"
-                        >
-                          Cancel Editing
-                        </button>
-                      )}
-                    </form>
-                  </div>
-
-                  {/* MENU LIST */}
-                  <div className={`${cardClass} xl:col-span-2`}>
-                    <div className="flex flex-wrap justify-between items-center gap-4 mb-6">
-                      <div>
-                        <h3 className="text-2xl font-serif">
-                          All Menu Items
-                        </h3>
-                        <p className="text-xs text-gray-500 mt-2">
-                          Showing {filteredItems.length} of {items.length} items
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => fetchMenu(true)}
-                        disabled={refreshing}
-                        className="border border-[#c6aa79]/30 text-[#c6aa79] px-4 py-2 rounded-lg text-xs disabled:opacity-50"
-                      >
-                        {refreshing ? "Refreshing..." : "↻ Refresh"}
-                      </button>
-                    </div>
-
-                    <div className="grid sm:grid-cols-2 gap-3 mb-4">
-                      <input
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Search by name, description or category..."
-                        className={`${inputClass} sm:col-span-2`}
-                      />
-
-                      <select
-                        value={categoryFilter}
-                        onChange={(e) => setCategoryFilter(e.target.value)}
-                        className={inputClass}
-                      >
-                        <option value="all">All Categories</option>
-                        {categories.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
-
-                      <select
-                        value={filter}
-                        onChange={(e) => setFilter(e.target.value)}
-                        className={inputClass}
-                      >
-                        <option value="all">All Prices</option>
-                        <option value="low">Below PKR 500</option>
-                        <option value="high">PKR 500 and above</option>
-                      </select>
-
-                      <select
-                        value={sortBy}
-                        onChange={(e) =>
-                          setSortBy(e.target.value as SortOption)
-                        }
-                        className={`${inputClass} sm:col-span-2`}
-                      >
-                        <option value="newest">Newest First</option>
-                        <option value="oldest">Oldest First</option>
-                        <option value="price-low">Price: Low to High</option>
-                        <option value="price-high">Price: High to Low</option>
-                        <option value="name">Name: A to Z</option>
-                      </select>
-                    </div>
-
-                    {(searchTerm ||
-                      filter !== "all" ||
-                      categoryFilter !== "all" ||
-                      sortBy !== "newest") && (
-                      <button
-                        onClick={() => {
-                          setSearchTerm("");
-                          setFilter("all");
-                          setCategoryFilter("all");
-                          setSortBy("newest");
-                        }}
-                        className="text-xs text-[#c6aa79] hover:underline mb-5"
-                      >
-                        Clear search and filters
-                      </button>
-                    )}
-
-                    {loading ? (
-                      <p className="text-gray-500 text-sm py-8">
-                        Loading menu...
-                      </p>
-                    ) : filteredItems.length === 0 ? (
-                      <div className="text-center py-12 border border-dashed border-white/10 rounded-xl">
-                        <p className="text-3xl text-gray-600">☷</p>
-                        <p className="text-gray-400 text-sm mt-4">
-                          No matching menu items found.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {filteredItems.map((item) => (
-                          <div
-                            key={item.id}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-white/10 hover:border-[#c6aa79]/30"
-                          >
-                            <div className="flex items-center gap-4 min-w-0">
-                              {item.image_url ? (
-                                <img
-                                  src={item.image_url}
-                                  alt={item.name}
-                                  className="w-20 h-20 rounded-xl object-cover shrink-0"
-                                />
-                              ) : (
-                                <div className="w-20 h-20 rounded-xl bg-[#11120f] border border-white/10 flex items-center justify-center text-[#c6aa79] text-2xl shrink-0">
-                                  ☷
-                                </div>
-                              )}
-
-                              <div className="min-w-0">
-                                <h4 className="font-semibold break-words">
-                                  {item.name}
-                                </h4>
-                                <span className="inline-block mt-2 text-[10px] px-2 py-1 rounded-full bg-[#c6aa79]/10 text-[#c6aa79] border border-[#c6aa79]/20">
-                                  {item.category || "Uncategorized"}
-                                </span>
-                                <p className="text-xs text-gray-500 mt-2 line-clamp-2">
-                                  {item.description || "No description"}
-                                </p>
-                                <p className="text-[#c6aa79] text-sm font-semibold mt-3">
-                                  {currency(Number(item.price) || 0)}
-                                </p>
-                                <span
-                                  className={`inline-block mt-2 text-[10px] px-2 py-1 rounded-full ${
-                                    item.image_url
-                                      ? "bg-green-500/10 text-green-400"
-                                      : "bg-orange-500/10 text-orange-400"
-                                  }`}
-                                >
-                                  {item.image_url
-                                    ? "Image available"
-                                    : "No image"}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex gap-2 shrink-0">
-                              <button
-                                onClick={() => handleEdit(item)}
-                                className="border border-[#c6aa79]/40 text-[#c6aa79] px-4 py-2 rounded-lg text-xs"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                onClick={() => handleDelete(item.id)}
-                                disabled={deletingId === item.id}
-                                className="border border-red-500/30 text-red-400 px-4 py-2 rounded-lg text-xs disabled:opacity-50"
-                              >
-                                {deletingId === item.id
-                                  ? "Deleting..."
-                                  : "Delete"}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </section>
-            )}            {/* ANALYTICS */}
-            {activeTab === "analytics" && (
-              <section>
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
-                  <div>
-                    <p className="text-[#c6aa79] text-xs tracking-[4px]">
-                      BUSINESS PERFORMANCE
-                    </p>
-                    <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif mt-3">
-                      Sales Analytics
-                    </h2>
-                    <p className="text-gray-500 text-sm mt-2">
-                      Understand completed sales, popular dishes and order
-                      trends.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["daily", "Today"],
-                        ["weekly", "This Week"],
-                        ["monthly", "This Month"],
-                      ] as [AnalyticsPeriod, string][]
-                    ).map(([period, label]) => (
-                      <button
-                        key={period}
-                        onClick={() => setAnalyticsPeriod(period)}
-                        className={`px-4 py-2.5 rounded-xl text-sm border transition ${
-                          analyticsPeriod === period
-                            ? "bg-[#c6aa79] text-[#171713] border-[#c6aa79] font-semibold"
-                            : "border-[#c6aa79]/30 text-gray-400 hover:text-[#c6aa79]"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-
-                    <button
-                      onClick={() => fetchOrders(true)}
-                      disabled={ordersRefreshing}
-                      className="px-4 py-2.5 rounded-xl text-sm border border-[#c6aa79]/30 text-[#c6aa79] disabled:opacity-50"
-                    >
-                      {ordersRefreshing ? "Refreshing..." : "↻ Refresh"}
-                    </button>
-                  </div>
-                </div>
-
-                {ordersLoading ? (
-                  <div className={`${cardClass} text-center text-gray-400`}>
-                    Loading analytics...
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                      <div className={cardClass}>
-                        <p className="text-sm text-gray-400">
-                          Completed Sales
-                        </p>
-                        <p className="text-2xl md:text-3xl font-serif text-green-400 mt-4 break-words">
-                          {currency(analytics.revenue)}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-3">
-                          {analytics.revenueChange >= 0 ? "↑" : "↓"}{" "}
-                          {Math.abs(analytics.revenueChange).toFixed(1)}% vs
-                          previous period
-                        </p>
-                      </div>
-
-                      <div className={cardClass}>
-                        <p className="text-sm text-gray-400">
-                          Completed Orders
-                        </p>
-                        <p className="text-3xl font-serif text-[#c6aa79] mt-4">
-                          {analytics.orderCount}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-3">
-                          In selected period
-                        </p>
-                      </div>
-
-                      <div className={cardClass}>
-                        <p className="text-sm text-gray-400">
-                          Average Order Value
-                        </p>
-                        <p className="text-2xl md:text-3xl font-serif mt-4 break-words">
-                          {currency(analytics.averageOrder)}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-3">
-                          Sales divided by completed orders
-                        </p>
-                      </div>
-
-                      <div className={cardClass}>
-                        <p className="text-sm text-gray-400">Items Sold</p>
-                        <p className="text-3xl font-serif text-purple-400 mt-4">
-                          {analytics.unitsSold}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-3">
-                          Units in completed orders this period
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="grid xl:grid-cols-3 gap-5 mt-6">
-                      <div className={`${cardClass} xl:col-span-2`}>
-                        <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                          REVENUE TREND
-                        </p>
-                        <h3 className="text-xl sm:text-2xl font-serif mt-2">
-                          Last 7 Days
-                        </h3>
-
-                        <div className="h-56 min-w-0 flex items-end gap-2 sm:gap-5 mt-8 border-b border-white/10 pb-2">
-                          {analytics.lastSevenDays.map((day, index) => (
-                            <div
-                              key={`${day.label}-${index}`}
-                              className="flex-1 h-full flex flex-col justify-end items-center gap-2 min-w-0"
-                            >
-                              <span className="text-[10px] text-gray-400 text-center break-all">
-                                {day.amount > 0
-                                  ? currency(day.amount)
-                                  : "—"}
-                              </span>
-                              <div
-                                className="w-full max-w-12 rounded-t-md bg-[#c6aa79]/80 hover:bg-[#ddc397] transition-all min-h-1"
-                                style={{
-                                  height: `${Math.max(
-                                    day.amount > 0 ? 5 : 1,
-                                    (day.amount /
-                                      analytics.maxDailyRevenue) *
-                                      100
-                                  )}%`,
-                                }}
-                                title={`${day.label}: ${currency(day.amount)}`}
-                              />
-                              <span className="text-xs text-gray-500">
-                                {day.label}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-
-                        <p className="text-xs text-gray-500 mt-4">
-                          Revenue is counted only when an order status is
-                          Completed.
-                        </p>
-                      </div>
-
-                      <div className={cardClass}>
-                        <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                          ORDER STATUS
-                        </p>
-                        <h3 className="text-xl sm:text-2xl font-serif mt-2">
-                          Order Breakdown
-                        </h3>
-
-                        <div className="space-y-5 mt-7">
-                          {analytics.statusCounts.map((item) => {
-                            const percentage = orders.length
-                              ? (item.count / orders.length) * 100
-                              : 0;
-
-                            const barColor =
-                              item.status === "Pending"
-                                ? "bg-yellow-400"
-                                : item.status === "Preparing"
-                                  ? "bg-blue-400"
-                                  : item.status === "Ready"
-                                    ? "bg-purple-400"
-                                    : "bg-green-400";
-
-                            return (
-                              <div key={item.status}>
-                                <div className="flex justify-between gap-3 text-sm mb-2">
-                                  <span className="text-gray-400">
-                                    {item.status}
-                                  </span>
-                                  <span className="text-[#c6aa79]">
-                                    {item.count}
-                                  </span>
-                                </div>
-                                <div className="w-full h-2 bg-[#11120f] rounded-full overflow-hidden">
-                                  <div
-                                    className={`h-full ${barColor} rounded-full`}
-                                    style={{ width: `${percentage}%` }}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        <div className="mt-7 pt-5 border-t border-white/10">
-                          <p className="text-xs text-gray-500">
-                            ORDERS NEEDING ATTENTION
-                          </p>
-                          <p className="text-3xl font-serif text-yellow-400 mt-2">
-                            {analytics.pendingOrders}
-                          </p>
-                          <p className="text-xs text-gray-500 mt-1">
-                            Currently pending
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className={`${cardClass} mt-6`}>
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                            MENU PERFORMANCE
-                          </p>
-                          <h3 className="text-xl sm:text-2xl font-serif mt-2">
-                            Top Selling Dishes
-                          </h3>
-                        </div>
-                        <span className="text-xs text-gray-500">
-                          Based on completed orders
-                        </span>
-                      </div>
-
-                      {analytics.topDishes.length === 0 ? (
-                        <p className="text-sm text-gray-500 mt-6">
-                          No completed order items available yet.
-                        </p>
-                      ) : (
-                        <div className="mt-6 overflow-x-auto">
-                          <table className="w-full text-sm text-left">
-                            <thead className="text-xs text-gray-500 border-b border-white/10">
-                              <tr>
-                                <th className="py-3 pr-4">Dish</th>
-                                <th className="py-3 px-4">Units Sold</th>
-                                <th className="py-3 pl-4 text-right">
-                                  Sales Value
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {analytics.topDishes.map((dish, index) => (
-                                <tr
-                                  key={dish.name}
-                                  className="border-b border-white/5 last:border-0"
-                                >
-                                  <td className="py-4 pr-4">
-                                    <span className="text-[#c6aa79] mr-2">
-                                      #{index + 1}
-                                    </span>
-                                    {dish.name}
-                                  </td>
-                                  <td className="py-4 px-4">
-                                    {dish.quantity}
-                                  </td>
-                                  <td className="py-4 pl-4 text-right text-[#c6aa79] whitespace-nowrap">
-                                    {currency(dish.revenue)}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </section>
+                        {activeTab === "menu" && (
+              <MenuManagement
+                cardClass={cardClass}
+                inputClass={inputClass}
+                items={items}
+                editingId={editingId}
+                name={name}
+                setName={setName}
+                category={category}
+                setCategory={setCategory}
+                categories={categories}
+                price={price}
+                setPrice={setPrice}
+                description={description}
+                setDescription={setDescription}
+                autoImageLoading={autoImageLoading}
+                imageResults={imageResults}
+                selectedImageName={selectedImageName}
+                imageUrl={imageUrl}
+                manualImage={manualImage}
+                setManualImage={setManualImage}
+                setImageUrl={setImageUrl}
+                setPreviewUrl={setPreviewUrl}
+                setSelectedImageName={setSelectedImageName}
+                setMessage={setMessage}
+                setError={setError}
+                previewUrl={previewUrl}
+                uploading={uploading}
+                handleImageChange={handleImageChange}
+                submitting={submitting}
+                handleSubmit={handleSubmit}
+                resetForm={resetForm}
+                filteredItems={filteredItems}
+                fetchMenu={fetchMenu}
+                refreshing={refreshing}
+                searchTerm={searchTerm}
+                setSearchTerm={setSearchTerm}
+                categoryFilter={categoryFilter}
+                setCategoryFilter={setCategoryFilter}
+                filter={filter}
+                setFilter={setFilter}
+                sortBy={sortBy}
+                setSortBy={setSortBy}
+                loading={loading}
+                currency={currency}
+                handleAvailabilityToggle={handleAvailabilityToggle}
+                updatingAvailabilityId={updatingAvailabilityId}
+                handleEdit={handleEdit}
+                handleDelete={handleDelete}
+                deletingId={deletingId}
+                setImageResults={setImageResults}
+              />
             )}
 
-            {/* ORDERS MANAGEMENT */}
-            {activeTab === "orders" && (
-              <section>
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
-                  <div>
-                    <p className="text-[#c6aa79] text-xs tracking-[4px]">
-                      CUSTOMER ORDERS
-                    </p>
-                    <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif mt-3">
-                      Orders Management
-                    </h2>
-                    <p className="text-gray-500 text-sm mt-2">
-                      View customer orders and manage their progress.
-                    </p>
-                  </div>
-
-                  <button
-                    onClick={() => fetchOrders(true)}
-                    disabled={ordersRefreshing}
-                    className="border border-[#c6aa79]/30 text-[#c6aa79] px-5 py-3 rounded-xl text-sm disabled:opacity-50"
-                  >
-                    {ordersRefreshing ? "Refreshing..." : "↻ Refresh Orders"}
-                  </button>
-                </div>
-
-                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-8">
-                  {[
-                    {
-                      label: "Total Orders",
-                      value: orderStats.total,
-                      color: "text-[#c6aa79]",
-                    },
-                    {
-                      label: "Pending",
-                      value: orderStats.pending,
-                      color: "text-yellow-400",
-                    },
-                    {
-                      label: "Preparing",
-                      value: orderStats.preparing,
-                      color: "text-blue-400",
-                    },
-                    {
-                      label: "Completed",
-                      value: orderStats.completed,
-                      color: "text-green-400",
-                    },
-                  ].map((card) => (
-                    <div key={card.label} className={cardClass}>
-                      <p className="text-sm text-gray-400">{card.label}</p>
-                      <h3
-                        className={`text-3xl font-serif mt-4 ${card.color}`}
-                      >
-                        {ordersLoading ? "..." : card.value}
-                      </h3>
-                    </div>
-                  ))}
-                </div>
-
-                <div className={`${cardClass} mb-8`}>
-                  <p className="text-xs text-gray-500 tracking-widest">
-                    COMPLETED ORDERS REVENUE
-                  </p>
-                  <h3 className="text-3xl font-serif text-green-400 mt-3">
-                    {currency(orderStats.revenue)}
-                  </h3>
-                  <p className="text-xs text-gray-500 mt-2">
-                    Calculated from completed orders only.
-                  </p>
-                </div>
-
-                {/* SEARCH AND FILTER */}
-                <div className={`${cardClass} mb-6`}>
-                  <div className="grid md:grid-cols-2 gap-4">
-                    <input
-                      value={ordersSearch}
-                      onChange={(e) => setOrdersSearch(e.target.value)}
-                      placeholder="Search order ID, customer, phone or dish..."
-                      className={inputClass}
-                    />
-                    <select
-                      value={ordersStatusFilter}
-                      onChange={(e) => setOrdersStatusFilter(e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="all">All Order Statuses</option>
-                      {ORDER_STATUSES.map((status) => (
-                        <option key={status} value={status}>
-                          {status}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex justify-between items-center mt-4 gap-3">
-                    <p className="text-xs text-gray-500">
-                      Showing {filteredOrders.length} of {orders.length} orders
-                    </p>
-                    {(ordersSearch || ordersStatusFilter !== "all") && (
-                      <button
-                        onClick={() => {
-                          setOrdersSearch("");
-                          setOrdersStatusFilter("all");
-                        }}
-                        className="text-xs text-[#c6aa79] hover:underline"
-                      >
-                        Clear filters
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* ORDERS LIST */}
-                {ordersLoading ? (
-                  <div className={`${cardClass} text-center text-gray-400`}>
-                    Loading customer orders...
-                  </div>
-                ) : filteredOrders.length === 0 ? (
-                  <div className={`${cardClass} text-center`}>
-                    <p className="text-4xl">🛍</p>
-                    <h3 className="text-xl font-serif mt-4">No Orders Found</h3>
-                    <p className="text-sm text-gray-500 mt-2">
-                      New customer orders will appear here.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-5">
-                    {filteredOrders.map((order) => (
-                      <article
-                        key={order.id}
-                        className="bg-[#1c1d18] border border-[#c6aa79]/15 rounded-2xl overflow-hidden"
-                      >
-                        <div className="p-5 md:p-6 border-b border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-3">
-                              <h3 className="text-xl font-serif">
-                                Order #{order.id}
-                              </h3>
-                              <span
-                                className={`text-xs px-3 py-1.5 rounded-full border ${statusStyle(
-                                  order.status
-                                )}`}
-                              >
-                                {order.status}
-                              </span>
-                            </div>
-                            <p className="text-xs text-gray-500 mt-2">
-                              {formatDate(order.created_at)}
-                            </p>
-                          </div>
-
-                          <div className="md:text-right">
-                            <p className="text-xs text-gray-500">ORDER TOTAL</p>
-                            <p className="text-2xl text-[#c6aa79] font-serif mt-1">
-                              {currency(Number(order.total_amount) || 0)}
-                            </p>
-                            <button
-                              onClick={() => setSelectedOrder(order)}
-                              className="mt-3 border border-[#c6aa79]/40 text-[#c6aa79] px-4 py-2 rounded-lg text-xs hover:bg-[#c6aa79]/10"
-                            >
-                              View Details
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="p-5 md:p-6 grid md:grid-cols-2 gap-6">
-                          <div>
-                            <p className="text-[#c6aa79] text-xs tracking-widest mb-4">
-                              CUSTOMER INFORMATION
-                            </p>
-                            <div className="space-y-4">
-                              <div>
-                                <p className="text-xs text-gray-500">
-                                  Customer Name
-                                </p>
-                                <p className="text-sm mt-1">
-                                  {order.customer_name}
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-xs text-gray-500">
-                                  Phone Number
-                                </p>
-                                <p className="text-sm mt-1">{order.phone}</p>
-                              </div>
-                              <div>
-                                <p className="text-xs text-gray-500">
-                                  Delivery Address
-                                </p>
-                                <p className="text-sm mt-1 break-words">
-                                  {order.address}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div>
-                            <p className="text-[#c6aa79] text-xs tracking-widest mb-4">
-                              ORDERED ITEMS
-                            </p>
-                            <div className="space-y-3">
-                              {order.items.map((item) => (
-                                <div
-                                  key={item.id}
-                                  className="flex justify-between gap-3 border-b border-white/5 pb-3"
-                                >
-                                  <div className="min-w-0">
-                                    <p className="text-sm font-medium">
-                                      {item.item_name}
-                                    </p>
-                                    <p className="text-xs text-gray-500 mt-1">
-                                      Quantity: {item.quantity} ×{" "}
-                                      {currency(Number(item.price) || 0)}
-                                    </p>
-                                  </div>
-                                  <p className="text-sm text-[#c6aa79] whitespace-nowrap">
-                                    {currency(
-                                      Number(item.price) * item.quantity
-                                    )}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className="flex justify-between mt-4 pt-3 border-t border-white/10">
-                              <span className="text-sm text-gray-400">
-                                Total Amount
-                              </span>
-                              <span className="text-lg font-semibold text-[#c6aa79]">
-                                {currency(Number(order.total_amount) || 0)}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="p-5 md:p-6 bg-[#151612] border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                          <div>
-                            <p className="text-xs text-gray-500 tracking-widest">
-                              UPDATE ORDER STATUS
-                            </p>
-                            <p className="text-sm text-gray-300 mt-1">
-                              Current status: {order.status}
-                            </p>
-                          </div>
-
-                          <select
-                            value={order.status}
-                            disabled={updatingOrderId === order.id}
-                            onChange={(e) =>
-                              handleOrderStatusChange(
-                                order.id,
-                                e.target.value as OrderStatus
-                              )
-                            }
-                            className="w-full sm:w-56 bg-[#11120f] border border-[#c6aa79]/30 rounded-xl p-3 text-sm outline-none focus:border-[#c6aa79] disabled:opacity-50"
-                          >
-                            {ORDER_STATUSES.map((status) => (
-                              <option key={status} value={status}>
-                                {status}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
+                        {activeTab === "analytics" && (
+              <Analytics
+                cardClass={cardClass}
+                analyticsPeriod={analyticsPeriod}
+                setAnalyticsPeriod={setAnalyticsPeriod}
+                fetchOrders={fetchOrders}
+                ordersRefreshing={ordersRefreshing}
+                ordersLoading={ordersLoading}
+                analytics={analytics}
+                currency={currency}
+                orders={orders}
+              />
             )}
 
-            {/* SECURITY */}
-            {activeTab === "security" && (
-              <section>
-                <div className="mb-8">
-                  <p className="text-[#c6aa79] text-xs tracking-[4px]">
-                    ACCOUNT PROTECTION
-                  </p>
-                  <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif mt-3">
-                    Security Center
-                  </h2>
-                  <p className="text-gray-500 text-sm mt-2">
-                    Manage your administrator account security.
-                  </p>
-                </div>
-
-                <div className="max-w-3xl bg-[#1c1d18] border border-[#c6aa79]/15 rounded-2xl p-6 md:p-8">
-                  <div className="flex items-center gap-4 mb-7">
-                    <div className="w-14 h-14 rounded-xl bg-[#c6aa79]/10 flex items-center justify-center text-2xl text-[#c6aa79]">
-                      ◇
-                    </div>
-                    <div>
-                      <h3 className="text-xl font-serif">
-                        Change Administrator Password
-                      </h3>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Update your SAVORA account password.
-                      </p>
-                    </div>
-                  </div>
-
-                  <form onSubmit={handleChangePassword} className="space-y-5">
-                    <div>
-                      <label className="text-xs text-gray-400 block mb-2">
-                        CURRENT PASSWORD
-                      </label>
-                      <input
-                        type="password"
-                        value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
-                        required
-                        autoComplete="current-password"
-                        className={inputClass}
-                        placeholder="Enter current password"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-gray-400 block mb-2">
-                        NEW PASSWORD
-                      </label>
-                      <input
-                        type="password"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        required
-                        minLength={10}
-                        maxLength={128}
-                        autoComplete="new-password"
-                        className={inputClass}
-                        placeholder="Enter new password (minimum 10 characters)"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-gray-400 block mb-2">
-                        CONFIRM NEW PASSWORD
-                      </label>
-                      <input
-                        type="password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        required
-                        minLength={10}
-                        maxLength={128}
-                        autoComplete="new-password"
-                        className={inputClass}
-                        placeholder="Confirm new password"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={changingPassword}
-                      className="w-full bg-[#c6aa79] text-[#171713] py-3 rounded-xl text-sm font-semibold hover:bg-[#ddc397] disabled:opacity-50"
-                    >
-                      {changingPassword
-                        ? "Updating Password..."
-                        : "Update Password"}
-                    </button>
-                  </form>
-
-                  <div className="mt-7 bg-[#11120f] border border-[#c6aa79]/15 rounded-xl p-5">
-                    <h4 className="text-sm font-medium">
-                      Security Recommendations
-                    </h4>
-                    <ul className="text-xs text-gray-500 mt-4 space-y-3">
-                      <li>✓ Use a unique password.</li>
-                      <li>✓ Never share your login credentials.</li>
-                      <li>✓ Log out when using a shared computer.</li>
-                      <li>✓ Keep database credentials private.</li>
-                    </ul>
-                  </div>
-                </div>
-              </section>
+                        {activeTab === "orders" && (
+              <OrdersManagement
+                cardClass={cardClass}
+                inputClass={inputClass}
+                orderStats={orderStats}
+                currency={currency}
+                ordersSearch={ordersSearch}
+                setOrdersSearch={setOrdersSearch}
+                ordersStatusFilter={ordersStatusFilter}
+                setOrdersStatusFilter={setOrdersStatusFilter}
+                ORDER_STATUSES={ORDER_STATUSES}
+                filteredOrders={filteredOrders}
+                orders={orders}
+                ordersLoading={ordersLoading}
+                ordersRefreshing={ordersRefreshing}
+                fetchOrders={fetchOrders}
+                statusStyle={statusStyle}
+                formatDate={formatDate}
+                setSelectedOrder={setSelectedOrder}
+                updatingOrderId={updatingOrderId}
+                handleOrderStatusChange={handleOrderStatusChange}
+              />
             )}
 
-            {/* SETTINGS */}
-            {activeTab === "settings" && (
-              <section>
-                <div className="mb-8">
-                  <p className="text-[#c6aa79] text-xs tracking-[4px]">
-                    PREFERENCES
-                  </p>
-                  <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif mt-3">
-                    Settings
-                  </h2>
-                  <p className="text-gray-500 text-sm mt-2">
-                    SAVORA dashboard information and preferences.
-                  </p>
-                </div>
-
-                <div className="max-w-3xl space-y-5">
-                  <div className={cardClass}>
-                    <h3 className="text-xl font-serif">
-                      Restaurant Information
-                    </h3>
-
-                    <div className="mt-6 space-y-5">
-                      {[
-                        ["Restaurant Name", "SAVORA"],
-                        ["Platform", "Next.js"],
-                        ["Database", "NeonDB PostgreSQL"],
-                        ["Dashboard Theme", "Charcoal & Gold"],
-                      ].map(([label, value]) => (
-                        <div
-                          key={label}
-                          className="flex justify-between gap-4 border-b border-white/10 pb-4 last:border-0"
-                        >
-                          <span className="text-sm text-gray-500">
-                            {label}
-                          </span>
-                          <span className="text-sm">{value}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className={cardClass}>
-                    <h3 className="text-xl font-serif">Website Access</h3>
-                    <p className="text-sm text-gray-500 mt-3">
-                      Your public restaurant website remains accessible
-                      without administrator login. Menu changes are managed
-                      through the protected dashboard.
-                    </p>
-                    <button
-                      onClick={() => router.push("/")}
-                      className="mt-5 border border-[#c6aa79]/40 text-[#c6aa79] px-5 py-3 rounded-xl text-sm hover:bg-[#c6aa79]/10"
-                    >
-                      Visit Public Website ↗
-                    </button>
-                  </div>
-                </div>
-              </section>
+                        {activeTab === "security" && (
+              <Security
+                inputClass={inputClass}
+                currentPassword={currentPassword}
+                setCurrentPassword={setCurrentPassword}
+                newPassword={newPassword}
+                setNewPassword={setNewPassword}
+                confirmPassword={confirmPassword}
+                setConfirmPassword={setConfirmPassword}
+                changingPassword={changingPassword}
+                showCurrentPassword={showCurrentPassword}
+                setShowCurrentPassword={setShowCurrentPassword}
+                showNewPassword={showNewPassword}
+                setShowNewPassword={setShowNewPassword}
+                showConfirmPassword={showConfirmPassword}
+                setShowConfirmPassword={setShowConfirmPassword}
+                handleChangePassword={handleChangePassword}
+              />
             )}
 
-            {/* FOOTER */}
+                        {activeTab === "settings" && (
+              <Settings
+                cardClass={cardClass}
+                onVisitWebsite={() => router.push("/")}
+              />
+            )}
+
+                        {/* FOOTER */}
             <footer className="mt-12 pt-6 border-t border-white/10 flex flex-wrap justify-between gap-3">
               <p className="text-xs text-gray-600">
                 © 2026 SAVORA Restaurant Management
@@ -2739,123 +1359,14 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* ORDER DETAILS MODAL */}
-      {selectedOrder && (
-        <div
-          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
-          onClick={() => setSelectedOrder(null)}
-        >
-          <div
-            className="bg-[#1c1d18] border border-[#c6aa79]/30 rounded-2xl w-full max-w-3xl max-h-[92vh] max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sticky top-0 bg-[#1c1d18] border-b border-white/10 p-5 md:p-6 flex justify-between items-center gap-4">
-              <div>
-                <p className="text-[#c6aa79] text-xs tracking-[3px]">
-                  SAVORA ORDER DETAILS
-                </p>
-                <h2 className="text-xl sm:text-2xl font-serif mt-2 break-words">
-                  Order #{selectedOrder.id}
-                </h2>
-              </div>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="w-9 h-9 rounded-lg border border-white/10 text-gray-400 hover:text-white hover:bg-white/5"
-                aria-label="Close order details"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-5 md:p-7 space-y-7">
-              <div className="grid sm:grid-cols-2 gap-5">
-                <div className="bg-[#11120f] rounded-xl p-5">
-                  <p className="text-xs text-gray-500 tracking-widest">
-                    CUSTOMER
-                  </p>
-                  <h3 className="text-lg font-semibold mt-3">
-                    {selectedOrder.customer_name}
-                  </h3>
-                  <p className="text-sm text-gray-400 mt-2">
-                    {selectedOrder.phone}
-                  </p>
-                  <p className="text-sm text-gray-400 mt-3 break-words">
-                    {selectedOrder.address}
-                  </p>
-                </div>
-
-                <div className="bg-[#11120f] rounded-xl p-5">
-                  <p className="text-xs text-gray-500 tracking-widest">
-                    ORDER INFORMATION
-                  </p>
-                  <p className="text-sm mt-4">
-                    Order ID: #{selectedOrder.id}
-                  </p>
-                  <p className="text-sm text-gray-400 mt-3">
-                    {formatDate(selectedOrder.created_at)}
-                  </p>
-                  <span
-                    className={`inline-block mt-4 text-xs px-3 py-2 rounded-full border ${statusStyle(
-                      selectedOrder.status
-                    )}`}
-                  >
-                    {selectedOrder.status}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <p className="text-[#c6aa79] text-xs tracking-[3px] mb-4">
-                  ORDERED ITEMS
-                </p>
-                <div className="border border-white/10 rounded-xl overflow-hidden">
-                  {selectedOrder.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex justify-between items-start gap-3 p-4 border-b border-white/5 last:border-0"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium break-words">
-                          {item.item_name}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-1">
-                          {item.quantity} ×{" "}
-                          {currency(Number(item.price) || 0)}
-                        </p>
-                      </div>
-                      <p className="text-sm text-[#c6aa79] whitespace-nowrap">
-                        {currency(Number(item.price) * item.quantity)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center border-t border-[#c6aa79]/30 pt-5">
-                <span className="text-gray-400">Total Amount</span>
-                <span className="text-2xl font-serif text-[#c6aa79]">
-                  {currency(Number(selectedOrder.total_amount) || 0)}
-                </span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-3">
-                <button
-                  onClick={() => printInvoice(selectedOrder)}
-                  className="flex-1 bg-[#c6aa79] text-[#171713] py-3 rounded-xl text-sm font-semibold hover:bg-[#ddc397]"
-                >
-                  Print Invoice
-                </button>
-                <button
-                  onClick={() => setSelectedOrder(null)}
-                  className="flex-1 border border-white/15 text-gray-300 py-3 rounded-xl text-sm hover:bg-white/5"
-                >
-                  Close Details
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <OrderDetailsModal
+        selectedOrder={selectedOrder}
+        setSelectedOrder={setSelectedOrder}
+        formatDate={formatDate}
+        statusStyle={(status) => statusStyle(status as OrderStatus)}
+        currency={currency}
+        printInvoice={printInvoice}
+      />
     </main>
   );
 }
