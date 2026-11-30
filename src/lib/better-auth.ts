@@ -29,6 +29,12 @@ const pool = new Pool({
   max: 5,
 });
 
+const productionUrl =
+  "https://savora-restaurant-menu.vercel.app";
+
+const authUrl =
+  process.env.BETTER_AUTH_URL || "http://localhost:3000";
+
 export const auth = betterAuth({
   appName: "SAVORA",
 
@@ -36,14 +42,12 @@ export const auth = betterAuth({
 
   secret: authSecret,
 
-  baseURL:
-    process.env.BETTER_AUTH_URL || "http://localhost:3000",
+  baseURL: authUrl,
 
   trustedOrigins: [
     "http://localhost:3000",
-    ...(process.env.BETTER_AUTH_URL
-      ? [process.env.BETTER_AUTH_URL]
-      : []),
+    productionUrl,
+    authUrl,
   ],
 
   emailAndPassword: {
