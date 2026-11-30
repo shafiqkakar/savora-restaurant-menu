@@ -19,6 +19,7 @@ import Settings from "./components/Settings";
 import OrderDetailsModal, {
   type SelectedOrder,
 } from "./components/OrderDetailsModal";
+import StaffManagement from "./components/StaffManagement";
 
 type OrderItem = {
   id: number;
@@ -976,13 +977,14 @@ export default function AdminDashboard() {
 
   // Navigation
   const navigation: NavigationItem[] = [
-    { id: "overview", label: "Overview", icon: "▦" },
-    { id: "menu", label: "Menu Management", icon: "☷" },
-    { id: "orders", label: "Orders Management", icon: "🛍" },
-    { id: "analytics", label: "Analytics", icon: "▥" },
-    { id: "security", label: "Security", icon: "◇" },
-    { id: "settings", label: "Settings", icon: "⚙" },
-  ];
+  { id: "overview", label: "Overview", icon: "▦" },
+  { id: "menu", label: "Menu Management", icon: "☷" },
+  { id: "staff", label: "Staff Management", icon: "♙" },
+  { id: "orders", label: "Orders Management", icon: "🛍" },
+  { id: "analytics", label: "Analytics", icon: "▥" },
+  { id: "security", label: "Security", icon: "◇" },
+  { id: "settings", label: "Settings", icon: "⚙" },
+];
 
   function navigate(tab: Tab) {
     setActiveTab(tab);
@@ -1341,12 +1343,14 @@ export default function AdminDashboard() {
               />
             )}
 
-                        {activeTab === "settings" && (
-              <Settings
-                cardClass={cardClass}
-                onVisitWebsite={() => router.push("/")}
-              />
-            )}
+                       {activeTab === "settings" && (
+  <Settings
+    cardClass={cardClass}
+    onVisitWebsite={() => router.push("/")}
+  />
+)}
+
+{activeTab === "staff" && <StaffManagement />}
 
                         {/* FOOTER */}
             <footer className="mt-12 pt-6 border-t border-white/10 flex flex-wrap justify-between gap-3">

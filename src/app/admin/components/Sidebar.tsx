@@ -9,7 +9,9 @@ export type Tab =
   | "orders"
   | "analytics"
   | "security"
-  | "settings";
+  | "settings"
+  | "staff";
+
 
 export type NavigationItem = {
   id: Tab;
